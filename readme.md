@@ -113,17 +113,3 @@ Run the main application script from the root `Agentic AI` directory:
 streamlit run app_v3.py
 
 ```
-
-## 💬 Example Queries Supported by the Agent
-
-* **Attrition Risk Assessment (ML Tool):**
-
-  > *"What is the attrition risk for an R&D Sales Executive working overtime with low job satisfaction and 4 years since their last promotion?"*
-
-* **Organizational & Graph Insights (Neo4j Tool):**
-
-  > *"Which departments have the highest attrition rate among employees who work overtime, and what is their average monthly income?"*
-
-* **Policy-Grounded Retention Plan (ChromaDB RAG + ML + Graph):**
-
-  > *"Employee #1042 has a high risk of leaving due to burnout and promotion stagnation. Based on our company's retention and promotion policies, what concrete actions should their manager take?"*
