@@ -1,0 +1,10 @@
+.env
+neo4j/*
+!neo4j/.gitkeep
+
+__pycache__/
+*.py[cod]
+.vscode/
+.ipynb_checkpoints/
+models/hf_cache/
+models/hf_cache2/
