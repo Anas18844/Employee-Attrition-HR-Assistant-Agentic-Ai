@@ -26,8 +26,6 @@ Agentic AI/
 │   ├── promotion_criteria_career_...md# Promotion eligibility & career ladder criteria
 │   └── WA_Fn-UseC_-HR-Employee...csv # IBM HR Analytics Employee Attrition dataset
 ├── models/                           # Saved ML artifacts & local HuggingFace embedding caches
-│   ├── hf_cache/                     # Primary HuggingFace model/tokenizer cache
-│   ├── hf_cache2/                    # Secondary HuggingFace cache
 │   └── ML_model.joblib               # Serialized Scikit-Learn attrition prediction pipeline
 ├── neo4j/                            # Neo4j Aura / local instance credentials & connection config
 │   └── Neo4j-25804acd-Created-2...txt# Neo4j connection URI, username, and password reference
