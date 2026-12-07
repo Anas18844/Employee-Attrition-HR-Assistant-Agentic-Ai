@@ -10,15 +10,20 @@ from neo4j import GraphDatabase
 from langchain_core.tools import tool
 from langchain_huggingface import HuggingFaceEmbeddings
 
-env_path = "neo4j/Neo4j-25804acd-Created-2026-11-30.txt"
-load_dotenv(env_path)
-load_dotenv(override=False)
+BASE_DIR = Path(__file__).resolve().parent
+
+# Neo4j Aura gives every instance a credentials file with a different name
+# (Neo4j-<id>-Created-<date>.txt). Load whichever .txt file is in ./neo4j
+# so a new instance works without editing the code.
+_neo4j_files = sorted((BASE_DIR / "neo4j").glob("*.txt"))
+if _neo4j_files:
+    load_dotenv(_neo4j_files[0])
+load_dotenv(BASE_DIR / ".env", override=False)
 
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USERNAME") or os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "password")
 
-BASE_DIR = Path(__file__).resolve().parent
 CHROMA_DIR = str(BASE_DIR / "chroma_hr_db")
 MODELS_DIR = BASE_DIR / "models"
 COLLECTION_NAME = "hr_policies_and_retention"
@@ -73,7 +78,11 @@ def _load_ml_pipeline():
                 "model": loaded.get("pipeline") or loaded.get("model"),
                 "preprocessor": loaded.get("preprocessor"),
                 "threshold": float(loaded.get("threshold", 0.5)),
-                "features": loaded.get("feature_names") or loaded.get("features"),
+                "features": (
+                    loaded.get("feature_columns")
+                    or loaded.get("feature_names")
+                    or loaded.get("features")
+                ),
                 "model_file": path.name,
             }
             return _ml_artifact
@@ -190,7 +199,7 @@ def query_hr_graph(
         employee_id: Employee ID used to inspect an employee and their department, role, and education field.
         department: Filter employees and roles by Department name (e.g., 'Sales', 'Research & Development').
         job_role: Filter employees by JobRole name (e.g., 'Sales Executive', 'Laboratory Technician').
-        risk_segment: Risk level or segment (e.g., 'High Risk', 'Medium Risk', 'Low Risk') to filter employees by risk or attrition status.
+        risk_segment: Historical attrition filter: 'High Risk' returns employees who left, 'Low Risk' returns employees who stayed. This is not the model's predicted risk.
         limit: Maximum records to return (default 10).
     """
     if not any([employee_id is not None, department, job_role, risk_segment]):
@@ -237,6 +246,7 @@ def query_hr_graph(
                 MATCH (e:Employee)
                 OPTIONAL MATCH (e)-[:worked_in]->(d:Department)
                 OPTIONAL MATCH (e)-[:has_role]->(r:JobRole)
+                WITH e, d, r
                 WHERE ($dept IS NULL OR toLower(d.name) CONTAINS toLower($dept))
                   AND ($role IS NULL OR toLower(r.name) CONTAINS toLower($role))
                 RETURN e.employee_id AS employee_id,
@@ -252,13 +262,28 @@ def query_hr_graph(
                 output["matched_employees"] = rows
 
             if risk_segment:
+                # The graph stores historical attrition (did the employee leave?),
+                # not the model's predicted risk. "high" -> left, "low" -> stayed.
                 seg_lower = risk_segment.strip().lower()
-                attrition_filter = "Yes" if "high" in seg_lower else ("No" if "low" in seg_lower else None)
+                if any(w in seg_lower for w in ("high", "left", "yes")):
+                    attrition_filter = "Yes"
+                elif any(w in seg_lower for w in ("low", "stay", "no")):
+                    attrition_filter = "No"
+                else:
+                    return json.dumps({
+                        "status": "missing_input",
+                        "tool": "query_hr_graph",
+                        "message": (
+                            "risk_segment filters on historical attrition only: use 'High Risk' "
+                            "(employees who left) or 'Low Risk' (employees who stayed). For a "
+                            "predicted risk level, use predict_employee_attrition."
+                        ),
+                    }, ensure_ascii=False)
                 seg_query = """
                 MATCH (e:Employee)
+                WHERE e.Attrition = $attr
                 OPTIONAL MATCH (e)-[:worked_in]->(d:Department)
                 OPTIONAL MATCH (e)-[:has_role]->(r:JobRole)
-                WHERE ($attr IS NULL OR e.Attrition = $attr)
                 RETURN e.employee_id AS employee_id,
                        d.name AS department,
                        r.name AS job_role,
@@ -366,9 +391,11 @@ def predict_employee_attrition(
         prob = float(model.predict_proba(X)[0][1])
         pred_label = "Yes" if prob >= threshold else "No"
 
-        if prob >= max(threshold, 0.65):
+        # Same bands as prediction_fun in ML_model3.ipynb, so the label and the
+        # prediction never disagree (Medium starts at the tuned threshold).
+        if prob >= max(threshold, 0.70):
             risk_segment = "High Risk"
-        elif prob >= threshold * 0.7:
+        elif prob >= threshold:
             risk_segment = "Medium Risk"
         else:
             risk_segment = "Low Risk"
