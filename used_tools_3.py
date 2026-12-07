@@ -188,25 +188,24 @@ def query_hr_graph(
     employee_id: Optional[int] = None,
     department: Optional[str] = None,
     job_role: Optional[str] = None,
-    risk_segment: Optional[str] = None,
     limit: int = 10,
 ) -> str:
     """
-    Query Neo4j for relationships between employees, departments, job roles, managers,
-    and retention programs, or retrieve a specific employee's stored profile data.
+    Query Neo4j for employees by department or job role, or retrieve a specific
+    employee's stored profile data. The graph does not store attrition outcomes;
+    for an employee's attrition risk use predict_employee_attrition.
 
     Args:
         employee_id: Employee ID used to inspect an employee and their department, role, and education field.
         department: Filter employees and roles by Department name (e.g., 'Sales', 'Research & Development').
         job_role: Filter employees by JobRole name (e.g., 'Sales Executive', 'Laboratory Technician').
-        risk_segment: Historical attrition filter: 'High Risk' returns employees who left, 'Low Risk' returns employees who stayed. This is not the model's predicted risk.
         limit: Maximum records to return (default 10).
     """
-    if not any([employee_id is not None, department, job_role, risk_segment]):
+    if not any([employee_id is not None, department, job_role]):
         return json.dumps({
             "status": "missing_input",
             "tool": "query_hr_graph",
-            "message": "Please provide at least one filter: employee_id, department, job_role, or risk_segment.",
+            "message": "Please provide at least one filter: employee_id, department, or job_role.",
         }, ensure_ascii=False)
 
     driver = None
@@ -254,48 +253,11 @@ def query_hr_graph(
                        r.name AS job_role,
                        e.MonthlyIncome AS monthly_income,
                        e.OverTime AS overtime,
-                       e.YearsAtCompany AS years_at_company,
-                       e.Attrition AS attrition
+                       e.YearsAtCompany AS years_at_company
                 LIMIT $limit
                 """
                 rows = session.run(rel_query, dept=department, role=job_role, limit=int(limit)).data()
                 output["matched_employees"] = rows
-
-            if risk_segment:
-                # The graph stores historical attrition (did the employee leave?),
-                # not the model's predicted risk. "high" -> left, "low" -> stayed.
-                seg_lower = risk_segment.strip().lower()
-                if any(w in seg_lower for w in ("high", "left", "yes")):
-                    attrition_filter = "Yes"
-                elif any(w in seg_lower for w in ("low", "stay", "no")):
-                    attrition_filter = "No"
-                else:
-                    return json.dumps({
-                        "status": "missing_input",
-                        "tool": "query_hr_graph",
-                        "message": (
-                            "risk_segment filters on historical attrition only: use 'High Risk' "
-                            "(employees who left) or 'Low Risk' (employees who stayed). For a "
-                            "predicted risk level, use predict_employee_attrition."
-                        ),
-                    }, ensure_ascii=False)
-                seg_query = """
-                MATCH (e:Employee)
-                WHERE e.Attrition = $attr
-                OPTIONAL MATCH (e)-[:worked_in]->(d:Department)
-                OPTIONAL MATCH (e)-[:has_role]->(r:JobRole)
-                RETURN e.employee_id AS employee_id,
-                       d.name AS department,
-                       r.name AS job_role,
-                       e.MonthlyIncome AS monthly_income,
-                       e.OverTime AS overtime,
-                       e.YearsAtCompany AS years_at_company,
-                       e.Attrition AS attrition
-                LIMIT $limit
-                """
-                rows = session.run(seg_query, attr=attrition_filter, limit=int(limit)).data()
-                output["risk_segment_employees"] = rows
-                output["note"] = "Retention programs and guidelines are stored in ChromaDB; use search_hr_policies for detailed policy rules."
 
             return json.dumps(output, ensure_ascii=False, default=str)
     except Exception as exc:
@@ -391,11 +353,9 @@ def predict_employee_attrition(
         prob = float(model.predict_proba(X)[0][1])
         pred_label = "Yes" if prob >= threshold else "No"
 
-        # Same bands as prediction_fun in ML_model3.ipynb, so the label and the
-        # prediction never disagree (Medium starts at the tuned threshold).
-        if prob >= max(threshold, 0.70):
+        if prob >= max(threshold, 0.65):
             risk_segment = "High Risk"
-        elif prob >= threshold:
+        elif prob >= threshold * 0.7:
             risk_segment = "Medium Risk"
         else:
             risk_segment = "Low Risk"
